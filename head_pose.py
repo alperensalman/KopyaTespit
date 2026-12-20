@@ -24,7 +24,6 @@ def _normalize(angle):
 
 
 def estimate_head_pose(landmarks, w, h):
-    """(pitch, yaw, roll) derece cinsinden döner; başarısızsa None."""
     pts2d = np.array([(landmarks[i].x * w, landmarks[i].y * h)
                       for i in LANDMARK_IDS], dtype=np.float64)
     cam = np.array([[w, 0, w / 2], [0, w, h / 2], [0, 0, 1]], dtype=np.float64)

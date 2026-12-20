@@ -5,11 +5,10 @@ import time
 from datetime import datetime
 
 try:
-    import winsound   # Windows'ta hazır gelir
+    import winsound   
 except ImportError:
     winsound = None
 
-# Uyarı türü -> (frekans Hz, süre ms). Her uyarının sesi farklı.
 SOUNDS = {
     "NO_FACE": (800, 400),
     "MULTI_FACE": (1000, 400),
@@ -17,40 +16,60 @@ SOUNDS = {
     "PHONE": (1500, 600),
 }
 
+_beep_lock = threading.Lock()
+
+
+def _beep(freq, duration):
+    if _beep_lock.acquire(blocking=False):
+        try:
+            winsound.Beep(freq, duration)
+        except RuntimeError:
+            pass
+        finally:
+            _beep_lock.release()
+
 
 class AlertManager:
-    """Bir durum belirli süre devam ederse uyarı üretir, sesli uyarı verir ve CSV'ye yazar."""
 
     def __init__(self, log_path="logs/alerts.csv", cooldown=5.0, sound=True):
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         self.log_path = log_path
-        self.cooldown = cooldown      # aynı uyarı en sık kaç saniyede bir loglanır/öter
-        self.sound = sound            # False yaparsanız sessiz çalışır
-        self._start = {}              # durumun başladığı an
+        self.cooldown = cooldown
+        self.sound = sound
+        self._start = {}
         self._last_logged = {}
-        self.counts = {}              # uyarı türü -> adet
+        self._clock = None
+        self.counts = {}
+        
+        self.on_alert = None          
+        self.current_frame = None     
         if not os.path.exists(log_path):
             with open(log_path, "w", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow(["timestamp", "alert", "detail"])
+
+    def set_time(self, seconds):
+        self._clock = seconds
+
+    def _now(self):
+        return self._clock if self._clock is not None else time.time()
 
     def _play_sound(self, name):
         if not self.sound or winsound is None:
             return
         freq, duration = SOUNDS.get(name, (1000, 400))
-        # Ayrı thread: bip sesi sırasında kamera görüntüsü donmasın
-        threading.Thread(target=winsound.Beep, args=(freq, duration),
+        threading.Thread(target=_beep, args=(freq, duration),
                          daemon=True).start()
 
     def update(self, name, condition, min_duration, detail=""):
-        """Durum min_duration saniyedir sürüyorsa True döner (uyarı aktif)."""
-        now = time.time()
+        now = self._now()
         if not condition:
             self._start.pop(name, None)
             return False
         start = self._start.setdefault(name, now)
         if now - start < min_duration:
             return False
-        if now - self._last_logged.get(name, 0) >= self.cooldown:
+        last = self._last_logged.get(name)
+        if last is None or now - last >= self.cooldown:
             self._last_logged[name] = now
             self.counts[name] = self.counts.get(name, 0) + 1
             self._play_sound(name)
@@ -58,4 +77,9 @@ class AlertManager:
                 csv.writer(f).writerow(
                     [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), name, detail]
                 )
+            if self.on_alert is not None:
+                try:
+                    self.on_alert(name, detail, self.current_frame)
+                except Exception as hata:
+                    print("Mobil bildirim hatasi:", hata)
         return True
